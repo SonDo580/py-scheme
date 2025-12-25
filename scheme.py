@@ -1,0 +1,233 @@
+from __future__ import annotations
+import math
+import operator as op
+from typing import Iterable, Union, Any
+
+# ===== Scheme Types =====
+Symbol = str
+Number = int | float
+Atom = Symbol | Number
+List = list
+Exp = Union[Atom, List, "Procedure", Any]
+
+
+# ===== Tokenizing/Lexing =====
+def tokenize(program: str) -> list[str]:
+    """Convert a string of characters into a list of tokens."""
+    return program.replace("(", " ( ").replace(")", " ) ").split()
+
+
+# ===== Parsing =====
+def parse(program: str) -> Exp:
+    """Read a Scheme expression from a string."""
+    tokens = tokenize(program)
+    return read_from_tokens(tokens)
+
+
+def read_from_tokens(tokens: list[str]) -> Exp:
+    """Read an expression from a sequence of tokens."""
+    if len(tokens) == 0:
+        raise SyntaxError("unexpected EOF.")
+
+    token = tokens.pop(0)
+
+    if token == "(":
+        L: List = []
+        while tokens[0] != ")":
+            L.append(read_from_tokens(tokens))
+        tokens.pop(0)  # pop off ')'
+        return L
+    elif token == ")":
+        raise SyntaxError("unexpected )")
+    else:
+        return atom(token)
+
+
+def atom(token: str) -> Exp:
+    """Numbers become numbers; every other token is a symbol."""
+    try:
+        return int(token)
+    except ValueError:
+        try:
+            return float(token)
+        except ValueError:
+            return Symbol(token)
+
+
+# ===== Environment =====
+class Env(dict):
+    """Map variables to values. Point to an enclosing environment."""
+
+    def __init__(
+        self,
+        params: Iterable[Symbol] = (),
+        args: Iterable[Exp] = (),
+        outer: Env | None = None,
+    ):
+        self.update(zip(params, args))
+        self.outer = outer
+
+    def find(self, var: Symbol) -> Env:
+        """Find the innermost Env where var appears"""
+        if var in self:
+            return self
+        if self.outer is None:
+            raise NameError(f"'{var}' is not defined")
+        return self.outer.find(var)
+
+
+def standard_env() -> Env:
+    """An environment with Scheme standard procedures."""
+    env = Env()
+    env.update(vars(math))  # sin, cos, sqrt, pow, pi, e, ...
+    env.update(
+        {
+            "+": op.add,
+            "-": op.sub,
+            "*": op.mul,
+            "/": op.truediv,
+            ">": op.gt,
+            "<": op.lt,
+            ">=": op.ge,
+            "<=": op.le,
+            "=": op.eq,
+            "abs": abs,
+            "append": op.add,
+            "apply": lambda proc, args: proc(*args),
+            "begin": lambda *x: x[-1],
+            "car": lambda x: x[0],
+            "cdr": lambda x: x[1:],
+            "cons": lambda x, y: [x] + y,
+            "eq?": op.is_,
+            "expt": pow,
+            "equal?": op.eq,
+            "length": len,
+            "list": lambda *x: List(x),
+            "list?": lambda x: isinstance(x, List),
+            "map": map,
+            "max": max,
+            "min": min,
+            "not": op.not_,
+            "null?": lambda x: x == [],
+            "number?": lambda x: isinstance(x, Number),
+            "print": print,
+            "procedure?": callable,
+            "round": round,
+            "symbol?": lambda x: isinstance(x, Symbol),
+        }
+    )
+    return env
+
+
+global_env = standard_env()
+
+
+# ===== Procedure =====
+class Procedure(object):
+    """A user-defined Scheme procedure."""
+
+    def __init__(self, params: List[Symbol], body: Exp, env: Env):
+        self.params, self.body, self.env = params, body, env
+
+    def __call__(self, *args):
+        # Variadic arguments not supported
+        if len(args) != len(self.params):
+            raise TypeError(f"expected {len(self.params)} arguments, got {len(args)}")
+
+        return eval(self.body, Env(self.params, args, outer=self.env))
+
+
+# ===== Evaluation =====
+def eval(x: Exp, env=global_env) -> Exp | None:
+    """Evaluate an expression in an environment."""
+    # Scheme atom
+    if isinstance(x, Symbol):
+        # variable reference
+        return env.find(x)[x]
+
+    elif not isinstance(x, List):
+        # constant literal
+        return x
+
+    # Scheme list (special forms & procedure call)
+    op, *args = x
+    if op == "quote":
+        # quotation
+        if len(args) != 1:
+            raise SyntaxError(f"quote: expected 1 argument, got {len(args)}")
+        return args[0]  # don't evaluate
+
+    elif op == "if":
+        # conditional
+        if len(args) not in [2, 3]:
+            raise SyntaxError(f"if: expected 2 or 3 arguments, got {len(args)}")
+
+        test = args[0]
+        conseq = args[1]
+        alt = args[2] if len(args) == 3 else None
+
+        exp = conseq if eval(test, env) else alt
+        return eval(exp, env) if exp is not None else None
+
+    elif op == "define":
+        # definition
+        if len(args) != 2:
+            raise SyntaxError(f"define: expected 2 arguments, got {len(args)}")
+
+        # (define (f x) body) not supported
+        if not isinstance(args[0], Symbol):
+            raise SyntaxError("define: first argument must be symbol")
+
+        symbol, exp = args
+        env[symbol] = eval(exp, env)  # always add to the innermost Env
+        return None
+
+    elif op == "set!":
+        # assignment
+        if len(args) != 2:
+            raise SyntaxError(f"set!: expected 2 arguments, got {len(args)}")
+
+        symbol, exp = args
+        env.find(symbol)[symbol] = eval(exp, env)
+        return None
+
+    elif op == "lambda":
+        # user-defined procedure
+        if len(args) != 2:
+            raise SyntaxError(
+                f"lambda: expected 2 arguments (params and body), got {len(args)}"
+            )
+
+        params, body = args
+        if not isinstance(params, List) or not all(
+            isinstance(p, Symbol) for p in params
+        ):
+            raise SyntaxError("lambda: first argument must be a list of symbols")
+
+        return Procedure(params, body, env)
+
+    else:
+        # procedure call
+        proc = eval(op, env)
+        vals = [eval(arg, env) for arg in args]
+        return proc(*vals)
+
+
+# ===== User-interaction =====
+def repl(prompt="scheme.py> ") -> None:
+    """A prompt-read-eval-print loop."""
+    while True:
+        exp = eval(parse(input(prompt)))
+        if exp is not None:
+            print(scheme_str(exp))
+
+
+def scheme_str(exp: Exp) -> str:
+    """Convert Python object to Scheme-readable string."""
+    if isinstance(exp, List):
+        return f"({' '.join(map(scheme_str, exp))})"
+    return str(exp)
+
+
+if __name__ == "__main__":
+    repl()
