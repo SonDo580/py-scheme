@@ -2,6 +2,7 @@ from __future__ import annotations
 import math
 import operator as op
 from typing import Iterable, Union, Any
+import readline  # provides arrow-key navigation and history for REPL
 
 # ===== Scheme Types =====
 Symbol = str
@@ -217,9 +218,20 @@ def eval(x: Exp, env=global_env) -> Exp | None:
 def repl(prompt="scheme.py> ") -> None:
     """A prompt-read-eval-print loop."""
     while True:
-        exp = eval(parse(input(prompt)))
-        if exp is not None:
-            print(scheme_str(exp))
+        try:
+            line = input(prompt)
+            if not line.strip():
+                continue
+
+            val = eval(parse(line))
+            if val is not None:
+                print(scheme_str(val))
+        except (EOFError, KeyboardInterrupt):
+            # Handle Ctrl+D and Ctrl+C gracefully
+            print("\nExiting.")
+            break
+        except Exception as e:
+            print(f"Error: {e}")
 
 
 def scheme_str(exp: Exp) -> str:
