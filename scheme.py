@@ -3,6 +3,7 @@ import math
 import operator as op
 from typing import Iterable, Union, Any
 import readline  # provides arrow-key navigation and history for REPL
+import sys
 
 # ===== Scheme Types =====
 Symbol = str
@@ -15,7 +16,14 @@ Exp = Union[Atom, List, "Procedure", Any]
 # ===== Tokenizing/Lexing =====
 def tokenize(program: str) -> list[str]:
     """Convert a string of characters into a list of tokens."""
-    return program.replace("(", " ( ").replace(")", " ) ").split()
+    lines: list[str] = []
+    for line in program.splitlines():
+        # handle comment: strip everything after the first ';'
+        line = line.split(";")[0]
+        lines.append(line)
+
+    # rejoin lines, pad parentheses, and split to tokens
+    return " ".join(lines).replace("(", " ( ").replace(")", " ) ").split()
 
 
 # ===== Parsing =====
@@ -111,16 +119,13 @@ def standard_env() -> Env:
             "not": op.not_,
             "null?": lambda x: x == [],
             "number?": lambda x: isinstance(x, Number),
-            "print": print,
+            "print": scheme_print,
             "procedure?": callable,
             "round": round,
             "symbol?": lambda x: isinstance(x, Symbol),
         }
     )
     return env
-
-
-global_env = standard_env()
 
 
 # ===== Procedure =====
@@ -139,7 +144,7 @@ class Procedure(object):
 
 
 # ===== Evaluation =====
-def eval(x: Exp, env=global_env) -> Exp | None:
+def eval(x: Exp, env: Env) -> Exp | None:
     """Evaluate an expression in an environment."""
     # Scheme atom
     if isinstance(x, Symbol):
@@ -215,7 +220,7 @@ def eval(x: Exp, env=global_env) -> Exp | None:
 
 
 # ===== User-interaction =====
-def repl(prompt="scheme.py> ") -> None:
+def repl(prompt: str, global_env: Env) -> None:
     """A prompt-read-eval-print loop."""
     while True:
         try:
@@ -223,15 +228,36 @@ def repl(prompt="scheme.py> ") -> None:
             if not line.strip():
                 continue
 
-            val = eval(parse(line))
-            if val is not None:
-                print(scheme_str(val))
+            val = eval(parse(line), global_env)
+            scheme_print(val)
         except (EOFError, KeyboardInterrupt):
             # Handle Ctrl+D and Ctrl+C gracefully
             print("\nExiting.")
             break
         except Exception as e:
             print(f"Error: {e}")
+
+
+# ===== Load file =====
+def load(filename: str, global_env: Env):
+    """Read a Scheme source file and evaluate all expressions in it."""
+    try:
+        with open(filename, "r") as f:
+            tokens = tokenize(f.read())
+            while tokens:
+                # Parse and evaluate 1 full expression at a time
+                exp = read_from_tokens(tokens)
+                eval(exp, global_env)
+    except OSError as e:
+        print(f"I/O error with '{filename}': {e.strerror}")
+
+
+# ===== Utils =====
+def scheme_print(val: Exp | None = None) -> None:
+    if val is not None:
+        print(scheme_str(val))
+    else:
+        print()
 
 
 def scheme_str(exp: Exp) -> str:
@@ -242,4 +268,11 @@ def scheme_str(exp: Exp) -> str:
 
 
 if __name__ == "__main__":
-    repl()
+    global_env = standard_env()
+    if len(sys.argv) == 1:
+        repl("scheme.py> ", global_env)
+    elif len(sys.argv) == 2:
+        global_env = standard_env()
+        load(sys.argv[1], global_env)
+    else:
+        print("Usage: python scheme.py [<filename>]")
