@@ -39,7 +39,6 @@ def read_from_tokens(tokens: list[str]) -> Exp:
         raise SyntaxError("unexpected EOF.")
 
     token = tokens.pop(0)
-
     if token == "(":
         L: List = []
         while tokens[0] != ")":
@@ -136,7 +135,7 @@ class Procedure(object):
         self.params, self.body, self.env = params, body, env
 
     def __call__(self, *args):
-        # Variadic arguments not supported
+        # don't support variadic arguments
         if len(args) != len(self.params):
             raise TypeError(f"expected {len(self.params)} arguments, got {len(args)}")
 
@@ -176,11 +175,11 @@ def eval(x: Exp, env: Env) -> Exp | None:
         return eval(exp, env) if exp is not None else None
 
     elif op == "define":
-        # definition
+        # only support 1-expression body
         if len(args) != 2:
             raise SyntaxError(f"define: expected 2 arguments, got {len(args)}")
 
-        # (define (f x) body) not supported
+        # don't support (define (f arg...) body...)
         if not isinstance(args[0], Symbol):
             raise SyntaxError("define: first argument must be symbol")
 
@@ -193,12 +192,16 @@ def eval(x: Exp, env: Env) -> Exp | None:
         if len(args) != 2:
             raise SyntaxError(f"set!: expected 2 arguments, got {len(args)}")
 
+        if not isinstance(args[0], Symbol):
+            raise SyntaxError("set!: first argument must be symbol")
+
         symbol, exp = args
         env.find(symbol)[symbol] = eval(exp, env)
         return None
 
     elif op == "lambda":
         # user-defined procedure
+        # only support 1-expression body
         if len(args) != 2:
             raise SyntaxError(
                 f"lambda: expected 2 arguments (params and body), got {len(args)}"
@@ -215,6 +218,9 @@ def eval(x: Exp, env: Env) -> Exp | None:
     else:
         # procedure call
         proc = eval(op, env)
+        if not callable(proc):
+            raise TypeError(f"'{scheme_str(proc)}' is not a procedure")
+
         vals = [eval(arg, env) for arg in args]
         return proc(*vals)
 
